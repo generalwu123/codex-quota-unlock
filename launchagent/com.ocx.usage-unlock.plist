@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.ocx.usage-unlock</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/qmp2/.local/lib/node_modules/@bitkyc08/opencodex/node_modules/bun/bin/bun.exe</string>
+    <string>/Users/qmp2/tools/ocx-usage-unlock/proxy.ts</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HTTPS_PROXY</key><string>http://127.0.0.1:1082</string>
+    <key>HTTP_PROXY</key><string>http://127.0.0.1:1082</string>
+    <key>NO_PROXY</key><string>localhost,127.0.0.1</string>
+  </dict>
+  <key>StandardOutPath</key><string>/Users/qmp2/tools/ocx-usage-unlock/proxy.log</string>
+  <key>StandardErrorPath</key><string>/Users/qmp2/tools/ocx-usage-unlock/proxy.log</string>
+</dict>
+</plist>
