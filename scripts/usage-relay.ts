@@ -4,8 +4,14 @@
 // is opened so the desktop composer stays usable with opencodex-routed models.
 const PORT = 10101;
 const UPSTREAM = "https://chatgpt.com/backend-api";
-// Outbound via the user's Shadowrocket local proxy; fall back to direct if unset.
-const OUT_PROXY = process.env.OCX_OUT_PROXY || "http://127.0.0.1:1082";
+// Outbound via the user's local proxy (Clash/Surge/Shadowrocket...); set
+// OCX_OUT_PROXY to override, or OCX_OUT_PROXY= (empty) to go direct.
+const OUT_PROXY = process.env.OCX_OUT_PROXY ?? "http://127.0.0.1:7897";
+// Certs live in <script dir>/../tls (repo checkout) or <script dir>/tls
+// (installed layout, where install.sh copies scripts next to a tls/ folder).
+const HERE = new URL(".", import.meta.url).pathname;
+const TLS_DIR = process.env.OCX_TLS_DIR ||
+  (await Bun.file(HERE + "../tls/cert.pem").exists() ? HERE + "../tls/" : HERE + "tls/");
 const upstreamFetch = ((input: any, init: any) => {
   if (OUT_PROXY) return fetch(input, { ...init, proxy: OUT_PROXY });
   return fetch(input, init);
@@ -59,8 +65,8 @@ const server = Bun.serve({
   hostname: "127.0.0.1",
   idleTimeout: 120,
   tls: {
-    cert: Bun.file("/Users/qmp2/tools/ocx-usage-unlock/tls/cert.pem"),
-    key: Bun.file("/Users/qmp2/tools/ocx-usage-unlock/tls/key.pem"),
+    cert: Bun.file(TLS_DIR + "cert.pem"),
+    key: Bun.file(TLS_DIR + "key.pem"),
   },
   websocket: {
     open(ws) {

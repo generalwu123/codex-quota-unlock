@@ -4,9 +4,11 @@ Keep the Codex / ChatGPT desktop app usable after the ChatGPT plan quota is
 exhausted, while model traffic goes through a local provider proxy
 (opencodex / ocx).
 
-**Status: private draft.** Verified on macOS 26 / ChatGPT desktop 26.1120.50957
-(bundled Codex CLI 0.171.0-alpha.13.2) on 2026-12-07. Test on a second machine
-before making public.
+**Verified on two machines**: macOS 26 / ChatGPT desktop 26.1120.50957
+(bundled Codex CLI 0.171.0-alpha.13.2) on 2026-12-07, and macOS / ChatGPT
+desktop 26.1201.41126 (Codex CLI 0.174.0-alpha.17) on 2026-12-08 — end to end:
+composer unlocked with quota exhausted, message sent and answered through the
+ocx-routed model, remote control connected.
 
 ## What actually blocks sending
 
@@ -31,11 +33,14 @@ Three independent client-side gates:
   personal-account workspace-settings 401 with an empty settings object, maps
   /accounts/check to /wham/accounts/check, and tunnels WebSockets upstream.
   Outbound goes through the user's local proxy (OCX_OUT_PROXY, default
-  http://127.0.0.1:1082).
+  http://127.0.0.1:7897; set it to an empty string to go direct).
 - scripts/appserver-filter.ts: second stdout filter on the app-server; drops
   requirements.application from configRequirements/read so the desktop network
   policy stays unrestricted and allows the loopback relay.
-- scripts/codex-shim.sh: CODEX_CLI_PATH wrapper = ocx shim launcher + filter.
+- scripts/codex-shim.sh: CODEX_CLI_PATH wrapper = the copy's own bundled
+  app-server binary + filter. (ocx's launcher requires the original OpenAI
+  signature, team 2DC432GLL2; any patched copy is ad-hoc re-signed and will be
+  refused, so the shim must bypass it and point at the copy directly.)
 - scripts/patch-asar.py: four equal-length patches to a COPY of app.asar:
   workspace-policy error states never lock the composer, and
   isDesktopAuthAllowedUrl accepts 127.0.0.1:10101 so the login token is attached
@@ -51,31 +56,66 @@ Three independent client-side gates:
   app-server (remote control, accounts check) uses the relay too.
 - ~/.codex/sqlite/codex.db: local_app_server_feature_enablement row
   remote_control=1 (prod build flavor reads codex.db, dev reads codex-dev.db).
-- Launch env: CODEX_CLI_PATH=.../codex-shim.sh,
-  CODEX_API_BASE_URL=https://127.0.0.1:10101, BUILD_FLAVOR=prod, proxy env for
-  outbound, CA env vars above.
-- launchagent/com.ocx.usage-unlock.plist: keeps the relay alive.
+- Launch env (scripts/start-codex.sh sets all of this):
+  CODEX_CLI_PATH=.../codex-shim.sh,
+  **CODEX_APP_SERVER_CHATGPT_BASE_URL=https://127.0.0.1:10101/backend-api**
+  (this is the variable the app-server actually reads; CODEX_API_BASE_URL is
+  silently ignored and remote control then goes straight to chatgpt.com),
+  CODEX_HOME=~/.codex, BUILD_FLAVOR=prod, proxy env for outbound, CA env vars
+  above. No system keychain trust needed: NODE_EXTRA_CA_CERTS is enough for
+  the Node layer, CODEX_CA_CERTIFICATE for the rust layer.
+- launchagent/com.ocx.usage-unlock.plist.template: keeps the relay alive;
+  install.sh fills in your bun path, install root and proxy.
 
-## Install (second machine)
+## Gotchas that cost us hours (read before debugging)
 
-1. Install opencodex, run ocx sync, enable the shim:
-   ocx config set chatgptDesktop '{"appServerShim":true}'
-2. scripts/install.sh (relay + LaunchAgent).
-3. scripts/make-certs.sh; trust tls/ca.pem in Keychain Access.
+- **"Opening in existing browser session." and the copy exits**: the stock app
+  is still running. Stock app and copy share userData and Chromium's
+  single-instance lock lets only one live. start-codex.sh quits the stock app
+  first. Trying to split them with CODEX_ELECTRON_USER_DATA_PATH /
+  --user-data-dir does not work: the main process strips that env before
+  spawning the app-server and resets CODEX_HOME, breaking the shim chain.
+- **Copy dies ~30s after launch**: BUILD_FLAVOR=prod missing from the launch
+  env; the app runs the dev flavor (codex-dev.db, different update channel).
+- **"Couldn't load workspace settings" / greyed-out send button on the STOCK
+  app**: config.toml points chatgpt_base_url at the relay, but the stock app
+  has none of the CA env vars, so every request fails TLS. Either launch via
+  start-codex.sh (the copy), or remove chatgpt_base_url for stock usage.
+- **401 from the relay is normal without a login token** — it means TLS and
+  routing work; the desktop app attaches its real token itself.
+
+## Install
+
+1. Install opencodex and run ocx sync. (The appServerShim config is optional
+   here: this repo's shim talks to the copy's app-server directly and does
+   not go through ocx's launcher.)
+2. scripts/install.sh (relay + LaunchAgent). Set OCX_OUT_PROXY if your local
+   proxy is not http://127.0.0.1:7897.
+3. scripts/make-certs.sh. Keychain trust is optional — start-codex.sh passes
+   the CA via env vars, which is sufficient (verified without keychain trust).
 4. Copy /Applications/ChatGPT.app to ~/Applications/ChatGPT.app; then
    python3 scripts/patch-asar.py ~/Applications/ChatGPT.app/Contents/Resources/app.asar
    python3 scripts/disable-asar-fuse.py ~/Applications/ChatGPT.app
    codesign --force --deep --sign - ~/Applications/ChatGPT.app
 5. Add chatgpt_base_url to ~/.codex/config.toml; insert the remote_control=1
    enablement row into ~/.codex/sqlite/codex.db.
-6. scripts/start-codex.sh (edit paths/CA env to match).
+6. ~/tools/ocx-usage-unlock/start-codex.sh — it quits the stock app if needed
+   and launches the copy with the full env. Paths are portable ($HOME-based);
+   override with OCX_UNLOCK_ROOT / OCX_APP_COPY / OCX_BUN if your layout differs.
 
-## Verification done on machine 1
+## Verification
 
+Machine 1 (2026-12-07, desktop 26.1120.50957):
 - Send button enabled with quota exhausted; test message sent and answered by
   bailian/qwen4-max via ocx (turn/completed in the app-server log).
 - /wham/usage through the relay returns allowed:true, limit_reached:false.
 - Remote control: 'remote control enable requested ... current_status=Connected'.
+
+Machine 2 (2026-12-08, desktop 26.1201.41126):
+- Same three checks pass; additionally verified the failure modes documented
+  in Gotchas above (wrong env var name, single-instance lock, dev-flavor death,
+  stock-app TLS wall) and fixed the scripts accordingly.
+- No keychain trust and no password prompt needed on this machine.
 
 ## Related work
 
